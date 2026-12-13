@@ -135,7 +135,7 @@ test/
 | Durable Object `TargetDurableObject` (`TARGET`) | 每 [站点 × 密钥] 对象一实例,存最近 10 轮 |
 | Durable Object `WatchDurableObject` / `WatchRegistryDurableObject` | 每个持续监测一实例,存加密密钥与 24 小时样本;Registry 是名为 `global` 的单例,只存上限计数行 |
 | Durable Object `BoardDurableObject` (`BOARD`) | 每个看板一实例,存看板码加密的令牌列表,最多 30 个。闲置 7 天 alarm 清除 |
-| Worker `gpt-ziikoo-mock-relay` | e2e 用的 mock 中转站,`https://gpt-ziikoo-mock-relay.blueyang.workers.dev`,不绑域名。任何人都能访问,它不存任何东西。Gemini 协议走 `/v1beta/models/{model}:streamGenerateContent`,密钥只认 `x-goog-api-key`,URL 带 `?key=` 时回 400;模型 `mock-gemini` 用来触发表单的 `gemini` 默认值 |
+| Worker `gpt-ziikoo-mock-relay` | e2e 用的 mock 中转站,`https://gpt-ziikoo-mock-relay.blueyang.workers.dev`,不绑域名。任何人都能访问。它只在 isolate 内存里存带 `cache_control` 的提示的 SHA-256 摘要,存 5 分钟,不存别的东西。Gemini 协议走 `/v1beta/models/{model}:streamGenerateContent`,密钥只认 `x-goog-api-key`,URL 带 `?key=` 时回 400;模型 `mock-gemini` 用来触发表单的 `gemini` 默认值。模型 `mock-claude-<代际>-<样本>`(例如 `mock-claude-opus-4-8-pool`)是 Claude 专项的 11 个通道样本,在 `/v1/messages` 上按样本应答。代际常数由 mock 自己持有,不从 `src/shared` 导入。缓存状态不跨 isolate 共享,所以线上同一提示的第二次调用偶尔会读不到缓存 |
 | 秘密 `PEPPER` | 备份在维护者本机 `~/.config/gpt-ziikoo-app/`,权限 0600。**不可轮换**:换掉它会让全部历史对象失联 |
 | 秘密 `WATCH_ENC_KEY` | `Watch` 对象里密钥的 AES-GCM 加密密钥(取 SHA-256 后使用)。**不可轮换**:换掉它会让全部持续监测的密钥失联 |
 
