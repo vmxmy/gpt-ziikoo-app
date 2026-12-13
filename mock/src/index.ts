@@ -21,7 +21,18 @@ type Answering = {
 type Failing = { kind: "fail"; status: number; echo: boolean };
 // Replies that are not OpenAI-shaped at all, as relays behind a WAF or a broken proxy send them.
 type Canned = { kind: "canned"; reply: () => Response };
-type Behavior = Answering | Failing | Canned;
+// The mock keeps its own copy of these constants: it is the reference the site's Claude cases are checked against.
+type Generation = { cacheFloor: number; c1Input: number; tokensPerLine: number; lockedStatus: 200 | 400 };
+type ClaudeSample = Omit<Generation, "cacheFloor"> & {
+	kind: "claude";
+	idPrefix: string;
+	nativeUsage: boolean;
+	signature: "checked" | "unchecked" | "absent";
+	// null: the channel never caches. 0: it caches prompts below the generation's floor too.
+	cacheFloor: number | null;
+	headers: Record<string, string>;
+};
+type Behavior = Answering | Failing | Canned | ClaudeSample;
 type Frame = { delayMs: number; text: string };
 
 type Completion = {
@@ -76,6 +87,35 @@ function streamFailure(): Response {
 	return new Response(streamOf(frames), { headers: { "Content-Type": "text/event-stream; charset=utf-8" } });
 }
 
+const OPUS_4_8: Generation = { cacheFloor: 1024, c1Input: 15, tokensPerLine: 32, lockedStatus: 200 };
+const OPUS_5_5: Generation = { cacheFloor: 512, c1Input: 17, tokensPerLine: 32, lockedStatus: 400 };
+
+const claudeSample = (generation: Generation): ClaudeSample => ({
+	kind: "claude",
+	...generation,
+	idPrefix: "msg_01",
+	nativeUsage: true,
+	signature: "checked",
+	headers: {},
+});
+
+const POOL_4_8 = claudeSample(OPUS_4_8);
+
+const CLAUDE_SAMPLES: [string, ClaudeSample][] = [
+	["mock-claude-opus-4-8-pool", POOL_4_8],
+	["mock-claude-opus-4-8-api", { ...POOL_4_8, headers: { "anthropic-ratelimit-requests-remaining": "49" } }],
+	["mock-claude-opus-4-8-sub", { ...POOL_4_8, headers: { "anthropic-ratelimit-unified-status": "allowed" } }],
+	["mock-claude-opus-4-8-bedrock", { ...POOL_4_8, idPrefix: "msg_bdrk_01" }],
+	["mock-claude-opus-4-8-inject", { ...POOL_4_8, c1Input: 122 }],
+	["mock-claude-opus-4-8-rewrite", { ...POOL_4_8, c1Input: 3 }],
+	["mock-claude-opus-4-8-hidden", { ...POOL_4_8, cacheFloor: 0 }],
+	["mock-claude-opus-4-8-rectifier", { ...POOL_4_8, signature: "unchecked" }],
+	// Named as 5.5 but answers as the 4.8 generation does.
+	["mock-claude-opus-5-5-downgrade", POOL_4_8],
+	["mock-claude-opus-4-8-shell", { ...POOL_4_8, idPrefix: "id_", nativeUsage: false, signature: "absent", cacheFloor: null, tokensPerLine: 40 }],
+	["mock-claude-fable-5-2-pool", claudeSample(OPUS_5_5)],
+];
+
 const MODELS = new Map<string, Behavior>([
 	["mock-good", ANSWER],
 	// The page defaults a model whose name holds "claude" to the anthropic protocol.
@@ -103,6 +143,7 @@ const MODELS = new Map<string, Behavior>([
 	["mock-redirect", { kind: "canned", reply: () => new Response(null, { status: 302, headers: { Location: "/healthz" } }) }],
 	["mock-stream-error", { kind: "canned", reply: streamFailure }],
 	// No timeout model: it would hold a probe for 120 seconds. test/worker/probe.test.ts covers that path.
+	...CLAUDE_SAMPLES,
 ]);
 
 const PATHS = new Map<string, Protocol>([
@@ -522,6 +563,114 @@ function answer(protocol: Protocol, body: unknown, model: string, stream: boolea
 	});
 }
 
+const CACHE_TTL_MS = 5 * 60_000;
+const CACHE_ENTRIES = 1000;
+// Isolate memory, not the Cache API: Cache API writes do nothing on the workers.dev host this mock is deployed to.
+const promptCache = new Map<string, number>();
+
+async function promptKey(model: string, body: unknown): Promise<string> {
+	const prefix = JSON.stringify([model, field(body, "system"), field(body, "tools"), field(body, "messages")]);
+	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(prefix));
+	return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function seenBefore(key: string): boolean {
+	const now = Date.now();
+	const expiry = promptCache.get(key);
+	promptCache.delete(key);
+	promptCache.set(key, now + CACHE_TTL_MS);
+	const [oldest] = promptCache.keys();
+	if (promptCache.size > CACHE_ENTRIES && oldest !== undefined) promptCache.delete(oldest);
+	return expiry !== undefined && expiry > now;
+}
+
+function texts(value: unknown): string[] {
+	if (typeof value === "string") return [value];
+	if (Array.isArray(value)) return value.flatMap(texts);
+	if (typeof value !== "object" || value === null) return [];
+	const text = field(value, "text");
+	return typeof text === "string" ? [text] : texts(field(value, "content"));
+}
+
+// The C1 prompt is one line, so it reports c1Input; each further line costs tokensPerLine.
+function sampleInputTokens(s: ClaudeSample, body: unknown): number {
+	const lines = texts([field(body, "system"), field(body, "messages")])
+		.flatMap((text) => text.split("\n"))
+		.filter((line) => line.trim() !== "").length;
+	return s.c1Input + Math.max(0, lines - 1) * s.tokensPerLine;
+}
+
+type CacheUse = "none" | "write" | "read";
+
+function sampleUsage(s: ClaudeSample, input: number, cache: CacheUse, output: number): object {
+	if (!s.nativeUsage) return { input_tokens: input, output_tokens: output };
+	const created = cache === "write" ? input : 0;
+	const read = cache === "read" ? input : 0;
+	return {
+		input_tokens: input - created - read,
+		cache_creation_input_tokens: created,
+		cache_read_input_tokens: read,
+		cache_creation: { ephemeral_5m_input_tokens: created, ephemeral_1h_input_tokens: 0 },
+		output_tokens: output,
+		service_tier: "standard",
+	};
+}
+
+const THINKING = "17 * 23 = 391.";
+const sign = (thinking: string) => `EqQB${btoa(thinking)}`;
+
+function signaturesHold(body: unknown): boolean {
+	const messages = field(body, "messages");
+	return (Array.isArray(messages) ? messages : [])
+		.flatMap((message) => {
+			const blocks = field(message, "content");
+			return Array.isArray(blocks) ? blocks : [];
+		})
+		.filter((block) => field(block, "type") === "thinking")
+		.every((block) => {
+			const thinking = field(block, "thinking");
+			return typeof thinking === "string" && field(block, "signature") === sign(thinking);
+		});
+}
+
+function anthropicError(message: string, headers: Record<string, string>): Response {
+	return json({ type: "error", error: { type: "invalid_request_error", message } }, 400, headers);
+}
+
+async function claudeReply(body: unknown, model: string, stream: boolean, s: ClaudeSample): Promise<Response> {
+	const locked = field(field(body, "tool_choice"), "type") === "tool" || field(field(body, "thinking"), "type") === "disabled";
+	if (locked && s.lockedStatus === 400) {
+		return anthropicError("This model does not support forced tool use or disabled thinking.", s.headers);
+	}
+	if (s.signature === "checked" && !signaturesHold(body)) return anthropicError("Invalid `signature` in `thinking` block.", s.headers);
+	const input = sampleInputTokens(s, body);
+	const cacheable = s.cacheFloor !== null && input >= s.cacheFloor && JSON.stringify(body).includes('"cache_control"');
+	const cache: CacheUse = cacheable ? (seenBefore(await promptKey(model, body)) ? "read" : "write") : "none";
+	const prompt = PROMPTS.anthropic(body);
+	const text = answerText(typeof prompt === "string" ? prompt : "", ANSWER);
+	const thinkingType = field(field(body, "thinking"), "type");
+	const thinking = thinkingType === "adaptive" || thinkingType === "enabled"
+		? [{ type: "thinking", thinking: THINKING, ...(s.signature !== "absent" && { signature: sign(THINKING) }) }]
+		: [];
+	const c: Completion = {
+		protocol: "anthropic",
+		model,
+		id: `${s.idPrefix}${base64url(18)}`,
+		messageId: `msg_${hex(24)}`,
+		reasoningId: null,
+		created: Math.floor(Date.now() / 1000),
+		text,
+		usage: sampleUsage(s, input, cache, Math.ceil((text.length + (thinking.length > 0 ? THINKING.length : 0)) / 2)),
+		gapMs: 0,
+		includeUsage: false,
+		includeThoughts: false,
+	};
+	if (!stream) return json({ ...anthropicObject(c), content: [...thinking, { type: "text", text }] }, 200, s.headers);
+	return new Response(streamOf(anthropicFrames(c, split(text, DELTA_CHARS))), {
+		headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache", ...s.headers },
+	});
+}
+
 function failure(b: Failing, auth: string): Response {
 	const f = FAILURES[b.status] ?? FAILURES[500]!;
 	// mock-echo deliberately reflects the header so e2e can prove the app redacts what relays echo back.
@@ -566,6 +715,9 @@ export default {
 			return openAiError(404, "The model does not exist or you do not have access to it.", "invalid_request_error", "model_not_found");
 		}
 		if (behavior.kind === "canned") return behavior.reply();
+		if (behavior.kind === "claude") {
+			return protocol === "anthropic" ? claudeReply(body, model, stream, behavior) : answer(protocol, body, model, stream, ANSWER);
+		}
 		return behavior.kind === "fail" ? failure(behavior, auth) : answer(protocol, body, model, stream, behavior);
 	},
 } satisfies ExportedHandler;
