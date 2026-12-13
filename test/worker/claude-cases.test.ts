@@ -115,10 +115,17 @@ describe("Claude case executor", () => {
 		}
 	});
 
-	it.each(["claude-opus-5-5", "claude-sonnet-5-5-20261001"])("expects 400 for C5 and C7 on %s", async (model) => {
+	it.each(["claude-opus-5-5", "claude-sonnet-5-5-20261001", "claude-fable-5-2"])("expects 400 for C5 and C7 on %s", async (model) => {
 		for (const id of ["C5", "C7"] as const) {
 			expect((await runClaudeCase(input(id, model), fake([() => reply({}, 400)]).deps)).verdict).toBe("pass");
 			expect((await runClaudeCase(input(id, model), fake([() => reply(text())]).deps)).verdict).toBe("fail");
+		}
+	});
+
+	it.each(["claude-opus-5", "claude-sonnet-5", "claude-opus-4-5-20251101"])("expects 200 for C5 and C7 on the near name %s", async (model) => {
+		for (const id of ["C5", "C7"] as const) {
+			expect((await runClaudeCase(input(id, model), fake([() => reply(text())]).deps)).verdict).toBe("pass");
+			expect((await runClaudeCase(input(id, model), fake([() => reply({}, 400)]).deps)).verdict).toBe("fail");
 		}
 	});
 

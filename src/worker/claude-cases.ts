@@ -1,5 +1,5 @@
 import { getQuestion, instantiate } from "../../questions/index.ts";
-import type { CaseCall, ClaudeCaseResult, MessageSource } from "../shared/claude-cases.ts";
+import { type CaseCall, type ClaudeCaseResult, generationOf, type MessageSource } from "../shared/claude-cases.ts";
 import { fetchModels } from "./models.ts";
 import { DEFAULT_LIMITS, MAX_BODY_BYTES, UA } from "./probe.ts";
 import { redact } from "./redact.ts";
@@ -144,7 +144,7 @@ export async function runClaudeCase(input: ClaudeCaseCommand, deps: ClaudeCaseDe
 		body: JSON.stringify({ model: input.model, max_tokens: 32, messages, ...body }),
 	}, body.stream === true);
 	const ok = (reply: Reply) => reply.status === 200 && reply.complete;
-	const expectedStatus = /opus-5-5|sonnet-5-5/.test(input.model) ? 400 : 200;
+	const expectedStatus = generationOf(input.model)?.lockedParamsStatus ?? 200;
 	switch (input.case) {
 		case "P3":
 			return { ...result, verdict: "untested", note: "批量接口会创建异步任务并计费，本站不测" };
