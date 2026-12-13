@@ -46,7 +46,7 @@
 | C2 | 三次流式请求，每次 200 且依次收到 `message_start`、`text_delta`、`message_stop`；note 记录三次首字耗时 |
 | C3 | 固定 8×8 纯红 PNG，200 且回答含 red |
 | C4 | `output_config.format` 指定 name、age 的 JSON Schema，200 且回答严格等于 `{"name":"Alice","age":30}` |
-| C5 | 强制调用 get_weather；模型名含 `opus-5-5` 或 `sonnet-5-5` 时应返回 400，其余 200 |
+| C5 | 强制调用 get_weather；按模型代际表，模型名含 `opus-5-5`、`sonnet-5-5` 或 `fable-5-2` 时应返回 400，其余 200 |
 | C6 | 先调 get_weather，再回传 tool_result；两轮 200，第一轮有 tool_use |
 | C7 | `thinking.type=disabled`，状态码条件同 C5 |
 | C8 | adaptive thinking 取得签名后原样回传应为 200，改一个字符再回传应为 4xx |

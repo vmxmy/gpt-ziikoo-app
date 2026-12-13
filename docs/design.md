@@ -481,7 +481,7 @@ usage 原文
 | C2 | 流式对话 | 连续三次流式对话,记录首字耗时 | 每次 200,事件依次含 `message_start`、`text_delta`、`message_stop` |
 | C3 | 图片理解 | 固定 8×8 纯红 PNG,问主色 | 200,回答含 red |
 | C4 | 结构化输出 | `output_config.format` 为 name、age 的 JSON Schema | 回答严格等于 `{"name":"Alice","age":30}` |
-| C5 | 强制工具调用 | `tool_choice` 强制 get_weather | 模型名含 `opus-5-5` 或 `sonnet-5-5` 时期望 400,其余期望 200 |
+| C5 | 强制工具调用 | `tool_choice` 强制 get_weather | 按模型代际表:模型名含 `opus-5-5`、`sonnet-5-5` 或 `fable-5-2` 时期望 400,其余期望 200 |
 | C6 | 工具结果回传 | 先要求 get_weather,再回传 `tool_result` | 两轮 200,第一轮含 `tool_use` |
 | C7 | 关闭思考 | `thinking` 设为 disabled | 状态码规则同 C5 |
 | C8 | 思考签名校验 | adaptive thinking 取签名,原样与改一个字符各回传一次 | 原样回传 200,篡改后 4xx |
