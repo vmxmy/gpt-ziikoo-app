@@ -295,11 +295,12 @@ export class Watch extends DurableObject<Env> {
 		};
 		const round = await probeRound(this.env, { ...state, seq: 0 }, cmd.key);
 		if (round && !round.response.ok && round.response.reason === "unauthorized") return { kind: "unauthorized" };
+		const finishedAt = Date.now();
 		this.ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS samples (ts INTEGER NOT NULL, sample TEXT NOT NULL)");
-		if (round) this.addSample(toSample(now, round.question, round.response));
+		if (round) this.addSample(toSample(finishedAt, round.question, round.response));
 		const stored: WatchState = round ? { ...state, usage: addUsage(undefined, round.attempts, now) } : state;
 		await this.save(stored, now + cmd.intervalMin * MINUTE_MS);
-		return { kind: "created", watch: await this.toView(stored, now) };
+		return { kind: "created", watch: await this.toView(stored, finishedAt) };
 	}
 
 	// Every look pushes the purge date out; a paused watch sleeps until that date, so its alarm moves too.
