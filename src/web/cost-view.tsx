@@ -67,7 +67,10 @@ function conclusion(s: Scenario, r: Calc): string {
 	const head = `用 ${PRICES[s.model].name}，站点的倍率是对照的 ${pct(r.priceRatio)}`;
 	const gap = points(s.ref.hitRate) - points(s.exp.hitRate);
 	const cause = gap > 0 ? `，缓存命中率低 ${gap} 个点，账单因此 ${times(r.hitFactor)}` : "";
-	if (r.ratio > 1) return `${head}${cause}，最终比对照贵 ${pct(r.ratio - 1)}。`;
+	if (r.ratio > 1) {
+		const over = pct(r.ratio - 1);
+		return `${head}${cause}，${over === "0%" ? "最终比对照贵不到 1%" : `最终比对照贵 ${over}`}。`;
+	}
 	const tail = r.discountEaten === null ? "。" : `，吃掉了 ${pct(r.discountEaten)} 的折扣。`;
 	return `${head}${cause}${tail}${safety(r.breakEven)}`;
 }
