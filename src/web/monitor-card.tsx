@@ -5,6 +5,7 @@ import type { WatchPerf, WatchUsage } from "../shared/watch.ts";
 import { CHART, chartModel, xOf, xTickIndexes, type Point } from "./chart.ts";
 import {
 	badgeLabel,
+	chartNotice,
 	clock,
 	emptyBuckets,
 	exactCount,
@@ -18,8 +19,6 @@ import {
 	tokenAmount,
 	usageNote,
 	type MonitorView,
-	WAITING_NOTICE,
-	SPARSE_NOTICE,
 } from "./monitor-view.ts";
 import { HIDDEN_SITE, usePrivacy } from "./privacy.ts";
 import { ms, pct } from "./results.ts";
@@ -67,6 +66,7 @@ export function MonitorCard(props: CardProps) {
 	const privacy = usePrivacy();
 	const { data } = view;
 	const buckets = data.buckets.length === MONITOR.buckets ? data.buckets : emptyBuckets();
+	const notice = chartNotice(view, buckets);
 	const headingId = `${t}-h`;
 	return (
 		<section className="card monitor-card" aria-labelledby={headingId} data-testid={props.rootTestId}>
@@ -87,16 +87,12 @@ export function MonitorCard(props: CardProps) {
 			{props.usage && <UsageMetrics t={t} usage={props.usage} />}
 			{props.perf && <PerfMetrics t={t} perf={props.perf} intervalMin={data.intervalSec / 60} />}
 			<StatusBar t={t} buckets={buckets} />
-			{buckets.filter((b) => b.totalMs !== null).length >= 2 ? (
-				<Chart t={t} buckets={buckets} />
-			) : view.kind === "waiting" ? (
-				<p className="chart-empty" data-testid={`${t}-chart`} data-kind="waiting">
-					{WAITING_NOTICE}
+			{notice ? (
+				<p className="chart-empty" data-testid={`${t}-chart`} data-kind={notice.kind}>
+					{notice.text}
 				</p>
 			) : (
-				<p className="chart-empty" data-testid={`${t}-chart`} data-kind="sparse">
-					{SPARSE_NOTICE}
-				</p>
+				<Chart t={t} buckets={buckets} />
 			)}
 		</section>
 	);
