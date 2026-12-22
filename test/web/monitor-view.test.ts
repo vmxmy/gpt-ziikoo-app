@@ -1,6 +1,21 @@
 import { describe, expect, it } from "vitest";
 import { buildMonitor, type MonitorSample } from "../../src/shared/monitor.ts";
-import { agoText, badgeLabel, latencyP50, metaLine, monitorView, perfNote, stamp, tableRows, tokenAmount, usageNote } from "../../src/web/monitor-view.ts";
+import {
+	agoText,
+	badgeLabel,
+	chartNotice,
+	FAILING_NOTICE,
+	latencyP50,
+	metaLine,
+	monitorView,
+	perfNote,
+	SPARSE_NOTICE,
+	stamp,
+	tableRows,
+	tokenAmount,
+	usageNote,
+	WAITING_NOTICE,
+} from "../../src/web/monitor-view.ts";
 
 const NOW = 1_800_000_000_000;
 const sample = (minutesAgo: number, totalMs: number): MonitorSample => ({
@@ -14,6 +29,17 @@ const sample = (minutesAgo: number, totalMs: number): MonitorSample => ({
 	ttfbMs: 100,
 	ttftMs: 200,
 });
+const failedSample = (minutesAgo: number): MonitorSample => ({
+	ts: NOW - minutesAgo * 60_000,
+	question: "candy",
+	ok: false,
+	correct: null,
+	reason: "upstream_error",
+	httpStatus: 502,
+	totalMs: null,
+	ttfbMs: null,
+	ttftMs: null,
+});
 
 describe("monitorView", () => {
 	it("tells an empty window apart from one with samples", () => {
@@ -26,6 +52,27 @@ describe("monitorView", () => {
 		expect(badgeLabel(monitorView(buildMonitor([sample(1, 900)], NOW, "t", 60)))).toBe("调用数不足");
 		const enough = Array.from({ length: 10 }, (_, i) => sample(i + 1, 900));
 		expect(badgeLabel(monitorView(buildMonitor(enough, NOW, "t", 60)))).toBe("运行正常");
+	});
+});
+
+describe("chartNotice", () => {
+	const noticeOf = (samples: MonitorSample[]) => {
+		const data = buildMonitor(samples, NOW, "relay.example", 300);
+		return chartNotice(monitorView(data), data.buckets);
+	};
+
+	it("returns waiting, failing, sparse, or null based on timed buckets", () => {
+		expect(noticeOf([])).toEqual({ kind: "waiting", text: WAITING_NOTICE });
+		expect(noticeOf([failedSample(5), failedSample(35), failedSample(65)])).toEqual({
+			kind: "failing",
+			text: "24 小时内的调用都失败，没有耗时数据。",
+		});
+		expect(FAILING_NOTICE).toBe("24 小时内的调用都失败，没有耗时数据。");
+		expect(noticeOf([sample(5, 900), failedSample(35), failedSample(65)])).toEqual({
+			kind: "sparse",
+			text: SPARSE_NOTICE,
+		});
+		expect(noticeOf([sample(5, 900), sample(35, 800)])).toBeNull();
 	});
 });
 
