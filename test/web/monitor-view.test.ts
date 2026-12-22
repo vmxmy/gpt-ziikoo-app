@@ -11,6 +11,7 @@ import {
 	perfNote,
 	SPARSE_NOTICE,
 	stamp,
+	STOPPED_NOTICE,
 	tableRows,
 	tokenAmount,
 	usageNote,
@@ -56,9 +57,9 @@ describe("monitorView", () => {
 });
 
 describe("chartNotice", () => {
-	const noticeOf = (samples: MonitorSample[]) => {
+	const noticeOf = (samples: MonitorSample[], running?: boolean) => {
 		const data = buildMonitor(samples, NOW, "relay.example", 300);
-		return chartNotice(monitorView(data), data.buckets);
+		return running === undefined ? chartNotice(monitorView(data), data.buckets) : chartNotice(monitorView(data), data.buckets, running);
 	};
 
 	it("returns waiting, failing, sparse, or null based on timed buckets", () => {
@@ -73,6 +74,15 @@ describe("chartNotice", () => {
 			text: SPARSE_NOTICE,
 		});
 		expect(noticeOf([sample(5, 900), sample(35, 800)])).toBeNull();
+	});
+
+	it("returns stopped when not running and fewer than two timed buckets exist", () => {
+		const stopped = { kind: "stopped", text: "监测已停止调用站点，没有新的耗时数据。" };
+		expect(STOPPED_NOTICE).toBe("监测已停止调用站点，没有新的耗时数据。");
+		expect(noticeOf([], false)).toEqual(stopped);
+		expect(noticeOf([sample(5, 900), failedSample(35), failedSample(65)], false)).toEqual(stopped);
+		expect(noticeOf([failedSample(5), failedSample(35), failedSample(65)], false)).toEqual(stopped);
+		expect(noticeOf([sample(5, 900), sample(35, 800)], false)).toBeNull();
 	});
 });
 

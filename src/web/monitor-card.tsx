@@ -36,6 +36,7 @@ export type CardProps = {
 	protocol?: Protocol;
 	questions?: readonly string[];
 	view: MonitorView;
+	running?: boolean;
 	usage?: WatchUsage | null;
 	perf?: WatchPerf | null;
 	now: number;
@@ -66,7 +67,7 @@ export function MonitorCard(props: CardProps) {
 	const privacy = usePrivacy();
 	const { data } = view;
 	const buckets = data.buckets.length === MONITOR.buckets ? data.buckets : emptyBuckets();
-	const notice = chartNotice(view, buckets);
+	const notice = chartNotice(view, buckets, props.running);
 	const headingId = `${t}-h`;
 	return (
 		<section className="card monitor-card" aria-labelledby={headingId} data-testid={props.rootTestId}>

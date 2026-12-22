@@ -17,12 +17,14 @@ export const STATE_LABEL: Record<MonitorState, string> = {
 export const WAITING_NOTICE = "等待第一次调用的结果。按设定间隔调用站点，结果出来后这里会更新。";
 export const SPARSE_NOTICE = "再过一个半小时格，耗时折线会出现。";
 export const FAILING_NOTICE = "24 小时内的调用都失败，没有耗时数据。";
+export const STOPPED_NOTICE = "监测已停止调用站点，没有新的耗时数据。";
 
-export type ChartNotice = { kind: "waiting" | "sparse" | "failing"; text: string };
+export type ChartNotice = { kind: "waiting" | "sparse" | "failing" | "stopped"; text: string };
 
-export function chartNotice(view: MonitorView, buckets: MonitorBucket[]): ChartNotice | null {
+export function chartNotice(view: MonitorView, buckets: MonitorBucket[], running = true): ChartNotice | null {
 	const timed = buckets.filter((b) => b.totalMs !== null).length;
 	if (timed >= 2) return null;
+	if (!running) return { kind: "stopped", text: STOPPED_NOTICE };
 	if (view.kind === "waiting") return { kind: "waiting", text: WAITING_NOTICE };
 	if (timed === 0) return { kind: "failing", text: FAILING_NOTICE };
 	return { kind: "sparse", text: SPARSE_NOTICE };

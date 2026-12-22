@@ -198,6 +198,7 @@ function WatchCardItem(props: CardProps & { index: number; count: number }) {
 			protocol={card.view.protocol}
 			questions={card.view.questions}
 			view={monitorView(card.view.monitor)}
+			running={card.view.status.kind === "running"}
 			usage={card.view.usage}
 			perf={card.view.perf}
 			now={now}
