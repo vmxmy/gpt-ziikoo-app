@@ -39,12 +39,12 @@ function buildReportSummary(attempts: Attempt[], protocol: Protocol | null, tota
 	};
 }
 
-function Ladder({ id, attempts }: { id: string; attempts: Attempt[] }) {
+function Ladder({ id, attempts, verdict }: { id: string; attempts: Attempt[]; verdict: QuestionVerdict }) {
 	return (
 		<ol className="stages" data-testid={`lane-${id}`}>
 			{STAGES.map((s, i) => {
 				const inStage = attempts.filter((a) => a.stage === i + 1);
-				const correct = inStage.filter((a) => callState(a) === "ok").length;
+				const correct = verdict.stages[i]?.correct ?? 0;
 				return (
 					<li className="stage" data-testid={`stage-${i + 1}`} key={i}>
 						<span className="stage-name">
@@ -135,7 +135,7 @@ function QuestionResult(props: { q: QuestionListItem; v: QuestionVerdict; attemp
 					{running && v.status === "incomplete" ? "进行中" : VERDICT_LABEL[v.status]}
 				</span>
 			</header>
-			<Ladder id={q.id} attempts={props.attempts} />
+			<Ladder id={q.id} attempts={props.attempts} verdict={v} />
 			<p data-testid={`diagnosis-${q.id}`}>{running && v.status === "incomplete" ? `正在测第 ${v.stage} 关。` : diagnosis(v, done, q.failureHint)}</p>
 			<DetailTable id={q.id} attempts={done} />
 		</article>
