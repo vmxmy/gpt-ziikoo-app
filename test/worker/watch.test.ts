@@ -1,10 +1,20 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getQuestion, instantiate } from "../../questions/index.ts";
 import type { ProbeCapture } from "../../src/worker/probe.ts";
+import type { WatchCreateCommand } from "../../src/worker/request.ts";
 
-vi.mock("cloudflare:workers", () => ({ DurableObject: class {} }));
+vi.mock("cloudflare:workers", () => ({
+	DurableObject: class {
+		ctx: unknown;
+		env: unknown;
+		constructor(ctx: unknown, env: unknown) {
+			this.ctx = ctx;
+			this.env = env;
+		}
+	},
+}));
 
-const { addUsage, alarmAfterUpdate, measureCalls, planWatch, probeRound, watchRotation } = await import("../../src/worker/watch.ts");
+const { IDLE_MS, Watch, addUsage, alarmAfterUpdate, measureCalls, planWatch, probeRound, watchRotation } = await import("../../src/worker/watch.ts");
 
 const NOW = 1_000_000_000_000;
 
@@ -185,5 +195,107 @@ describe("planWatch", () => {
 			kind: "probe",
 			nextAt: NOW + 60_000,
 		});
+	});
+});
+
+describe("Watch.create", () => {
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.restoreAllMocks();
+		vi.unstubAllGlobals();
+	});
+
+	function memoryStorage() {
+		const kv = new Map<string, unknown>();
+		const rows: { ts: number; sample: string }[] = [];
+		let alarmAt: number | null = null;
+		const sql = {
+			exec(query: string, ...args: unknown[]) {
+				if (query.startsWith("INSERT INTO samples")) {
+					rows.push({ ts: Number(args[0]), sample: String(args[1]) });
+				} else if (query.startsWith("SELECT sample FROM samples")) {
+					const cutoff = Number(args[0]);
+					return {
+						toArray: () => rows.filter((r) => r.ts > cutoff).sort((a, b) => a.ts - b.ts).map((r) => ({ sample: r.sample })),
+					};
+				} else if (query.startsWith("DELETE FROM samples WHERE ts <=")) {
+					const cutoff = Number(args[0]);
+					for (let i = rows.length - 1; i >= 0; i--) {
+						if (rows[i]!.ts <= cutoff) rows.splice(i, 1);
+					}
+				}
+				return { toArray: () => [] };
+			},
+		};
+		const ctx = {
+			storage: {
+				get: async (k: string) => kv.get(k),
+				put: async (k: string, v: unknown) => {
+					kv.set(k, structuredClone(v));
+				},
+				setAlarm: async (t: number) => {
+					alarmAt = t;
+				},
+				sql,
+			},
+		};
+		return { ctx, kv, rows, alarm: () => alarmAt };
+	}
+
+	const baseCmd: WatchCreateCommand = {
+		origin: "https://relay.example",
+		host: "relay.example",
+		key: "sk-test-create-1234",
+		model: "gpt-6-astra",
+		protocol: "responses",
+		intervalMin: 5,
+		questions: ["thibault"],
+		alias: "",
+		measure: false,
+	};
+
+	it("stamps the first sample and initial view when the round ends while keeping start-based metadata", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		const startAt = 1_800_000_060_000;
+		const roundMs = 5 * 60_000;
+		const finishedAt = startAt + roundMs;
+		vi.setSystemTime(startAt);
+		vi.spyOn(console, "log").mockImplementation(() => {});
+		vi.stubGlobal("fetch", async () => {
+			vi.setSystemTime(Date.now() + roundMs);
+			return new Response(
+				JSON.stringify({ id: "resp_1", output: [{ type: "message", content: [{ type: "output_text", text: "Yes" }] }] }),
+			);
+		});
+
+		const store = memoryStorage();
+		const env = { WATCH_ENC_KEY: "enc-key-for-watch-test", HOST_LIMITER: { limit: async () => ({ success: true }) } };
+		const watch = new Watch(store.ctx as unknown as DurableObjectState, env as unknown as Env);
+
+		const created = await watch.create(baseCmd, "a".repeat(64), startAt);
+		expect(created.kind).toBe("created");
+		if (created.kind !== "created") throw new Error("expected created");
+		expect(store.rows.map((r) => r.ts)).toEqual([finishedAt]);
+		expect(created.watch.monitor.last?.ts).toBe(finishedAt);
+		expect(created.watch.monitor.generatedAt).toBe(finishedAt);
+		expect(created.watch.createdAt).toBe(startAt);
+		expect(created.watch.expiresAt).toBe(startAt + IDLE_MS);
+		expect(created.watch.usage?.since).toBe(startAt);
+		expect(store.alarm()).toBe(startAt + baseCmd.intervalMin * 60_000);
+	});
+
+	it("returns unauthorized without storing state when the first round gets 401", async () => {
+		vi.spyOn(console, "log").mockImplementation(() => {});
+		vi.stubGlobal("fetch", async () => new Response("unauthorized", { status: 401 }));
+
+		const store = memoryStorage();
+		const env = { WATCH_ENC_KEY: "enc-key-for-watch-test", HOST_LIMITER: { limit: async () => ({ success: true }) } };
+		const watch = new Watch(store.ctx as unknown as DurableObjectState, env as unknown as Env);
+
+		const created = await watch.create(baseCmd, "b".repeat(64), NOW);
+		expect(created).toEqual({ kind: "unauthorized" });
+		expect(store.kv.size).toBe(0);
+		expect(store.rows).toHaveLength(0);
+		expect(store.alarm()).toBeNull();
 	});
 });
